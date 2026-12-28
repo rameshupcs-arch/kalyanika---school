@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en-IN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kalyanika TPS Paradise School</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f4f9;color:#141b2e;font:16px/1.5 system-ui,sans-serif}
+header{background:#1f3f99;color:#fff;padding:14px 16px;font-weight:700}
+main{max-width:520px;margin:auto;padding:12px 16px 32px}
+h2{font-size:1.05rem;margin:20px 0 8px}
+input,select,textarea,button{font:inherit;width:100%;padding:11px;margin:4px 0;border:1px solid #ccd2e0;border-radius:10px;background:#fff;color:#141b2e}
+button{background:#1f3f99;color:#fff;border-color:#1f3f99;cursor:pointer}
+.card{background:#fff;border-radius:14px;padding:10px 12px;margin:8px 0}
+.row{display:flex;gap:6px}.row button{padding:8px 4px}
+button.off{background:#fff;color:#1f3f99}
+small{display:block;color:#5d667d}
+#msg{color:#a3341a;font-weight:600}
+</style></head><body>
+<header>Kalyanika TPS Paradise School</header>
+<main><div id="msg" role="status"></div><div id="view">Loading...</div></main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,updatePassword} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getFirestore,doc,getDoc,setDoc,updateDoc,deleteDoc,addDoc,collection,getDocs,query,where} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+const cfg={apiKey:"AIzaSyBvZT2gW_ae6J3Ps3ZI8jQEEitD5v2350g",authDomain:"kalyanika-school-18a05.firebaseapp.com",projectId:"kalyanika-school-18a05",storageBucket:"kalyanika-school-18a05.firebasestorage.app",messagingSenderId:"684884177270",appId:"1:684884177270:web:bc76e2d14fc5f58fd18a57"};
+const app=initializeApp(cfg),auth=getAuth(app),db=getFirestore(app);
+const maker=getAuth(initializeApp(cfg,"maker")); // creates accounts without signing the Principal out
+const CL=["Nursery","LKG","UKG","1st","2nd","3rd","4th","5th","6th","7th","8th"];
+const ST={P:"Present",A:"Absent",L:"Leave"};
+const today=()=>new Date().toLocaleDateString("en-CA");
+const fd=x=>x.split("-").reverse().join("/");
+const mail=p=>p+"@kalyanika.example";
+const $=s=>document.querySelector(s);
+let me,uid,tab="Attendance",cls=CL[0],date=today(),run=0;
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+const say=t=>{$("#msg").textContent=t;if(t)scrollTo(0,0)};
+const fail=e=>{console.error(e);say(e.code==="permission-denied"?"Permission denied.":e.code==="auth/invalid-credential"?"Wrong mobile number or password.":e.message||"Something went wrong. Check the internet.")};
+const btn=(t,fn,c="")=>{const b=el("button",{type:"button",textContent:t,className:c});b.onclick=async()=>{b.disabled=true;say("");try{await fn()}catch(e){fail(e)}b.disabled=false};return b};
+const input=(ph,type="text")=>el("input",{placeholder:ph,type,ariaLabel:ph,maxLength:80});
+const card=(...k)=>el("div",{className:"card"},...k);
+const h=t=>el("h2",{textContent:t});
+const small=t=>el("small",{textContent:t});
+const all=async(...path)=>(await getDocs(collection(db,...path))).docs.map(d=>({id:d.id,...d.data()}));
+const find=async(c,k,v)=>(await getDocs(query(collection(db,c),where(k,"==",v)))).docs.map(d=>({id:d.id,...d.data()}));
+const boss=()=>me.role==="principal";
+
+function login(){
+  const p=input("Mobile number (10 digits)","tel"),w=input("Password","password");
+  $("#view").replaceChildren(h("Login"),p,w,btn("Login",async()=>{await signInWithEmailAndPassword(auth,mail(p.value.trim()),w.value)}),small("The school gives you your password."));
+}
+async function account(phone,pass,name,role){
+  if(!/^\d{10}$/.test(phone))throw Error("Enter a 10-digit mobile number.");
+  const old=(await find("users","phone",phone))[0];
+  if(old){
+    if(old.role===role)return old.id;
+    if(old.role!=="off")throw Error("This number is already used for a "+old.role+".");
+    await updateDoc(doc(db,"users",old.id),{role,name});say("This number had an old account. Its old password still works.");return old.id;
+  }
+  if(pass.length<8)throw Error("Enter a password of at least 8 characters.");
+  let c;
+  try{c=await createUserWithEmailAndPassword(maker,mail(phone),pass)}
+  catch(e){if(e.code!=="auth/email-already-in-use")throw e;c=await signInWithEmailAndPassword(maker,mail(phone),pass)}
+  await setDoc(doc(db,"users",c.user.uid),{role,name,phone});await signOut(maker);return c.user.uid;
+}
+
+async function attendance(box){
+  const cs=el("select",{ariaLabel:"Class"},...CL.map(c=>el("option",{textContent:c,selected:c===cls})));
+  const dt=el("input",{type:"date",value:date,max:today(),ariaLabel:"Date"});
+  cs.onchange=()=>{cls=cs.value;draw()};dt.onchange=()=>{if(dt.value){date=dt.value;draw()}};
+  box.append(h("Student attendance"),cs,dt);
+  const list=await find("students","cls",cls);
+  if(!list.length)box.append(small("No students in this class."));
+  for(const s of list){
+    const ref=doc(db,"students",s.id,"att",date),a=(await getDoc(ref)).data()?.s;
+    box.append(card(el("b",{textContent:s.name}),small(a?ST[a]:"Not marked"),el("div",{className:"row"},...Object.entries(ST).map(([k,l])=>btn(l,async()=>{await setDoc(ref,{s:k,date});draw()},a===k?"":"off")))));
+  }
+}
+async function teacherAtt(box){
+  const dt=el("input",{type:"date",value:date,max:today(),ariaLabel:"Date"});dt.onchange=()=>{if(dt.value){date=dt.value;draw()}};
+  box.append(h("Teacher attendance"),dt);
+  const [ts,marks]=await Promise.all([all("teachers"),find("tatt","date",date)]);
+  if(!ts.length)box.append(small("No teachers added yet."));
+  for(const t of ts){
+    const a=marks.find(m=>m.t===t.id)?.s;
+    box.append(card(el("b",{textContent:t.name}),small(a?ST[a]:"Not marked"),boss()?el("div",{className:"row"},...Object.entries(ST).map(([k,l])=>btn(l,async()=>{await setDoc(doc(db,"tatt",t.id+"_"+date),{t:t.id,date,s:k});draw()},a===k?"":"off"))):""));
+  }
+}
+async function students(box){
+  const cs=el("select",{ariaLabel:"Class"},...CL.map(c=>el("option",{textContent:c,selected:c===cls})));
+  cs.onchange=()=>{cls=cs.value;draw()};
+  const n=input("Student name"),pn=input("Parent name"),ph=input("Parent mobile (10 digits)","tel"),pw=input("Parent password (8+ characters, new number only)");
+  box.append(h("Students"),cs,card(n,pn,ph,pw,btn("Add student",async()=>{
+    const name=n.value.trim();if(!name)throw Error("Enter the student's name.");
+    const parentUid=await account(ph.value.trim(),pw.value,pn.value.trim()||"Parent","parent");
+    await addDoc(collection(db,"students"),{name,cls,parentName:pn.value.trim(),phone:ph.value.trim(),parentUid});draw();
+  })));
+  for(const s of await find("students","cls",cls)){
+    let armed=false;const rm=btn("Remove",async()=>{if(!armed){armed=true;rm.textContent="Tap again to confirm";return}await deleteDoc(doc(db,"students",s.id));draw()},"off");
+    const tn=input("Test name"),got=input("Marks","number"),max=input("Out of","number");
+    box.append(card(el("b",{textContent:s.name}),small(`Parent: ${s.parentName||"-"} · ${s.phone}`),el("details",{},el("summary",{textContent:"Add test marks"}),tn,got,max,btn("Save marks",async()=>{
+      const g=Number(got.value),m=Number(max.value);if(!tn.value.trim()||got.value===""||!(m>0&&g>=0&&g<=m))throw Error("Enter the test name and valid marks.");
+      await addDoc(collection(db,"students",s.id,"tests"),{n:tn.value.trim(),g,m,date:today()});tn.value=got.value=max.value="";say("Marks saved.");
+    })),rm));
+  }
+}
+async function teachers(box){
+  const n=input("Teacher name"),ph=input("Mobile (10 digits)","tel"),pw=input("Password (8+ characters)");
+  box.append(h("Teachers"),card(n,ph,pw,btn("Add teacher",async()=>{
+    const name=n.value.trim();if(!name)throw Error("Enter the teacher's name.");
+    const id=await account(ph.value.trim(),pw.value,name,"teacher");await setDoc(doc(db,"teachers",id),{name});draw();
+  })));
+  for(const t of await all("teachers")){
+    let armed=false;const rm=btn("Remove",async()=>{if(!armed){armed=true;rm.textContent="Tap again to confirm";return}await updateDoc(doc(db,"users",t.id),{role:"off"});await deleteDoc(doc(db,"teachers",t.id));draw()},"off");
+    box.append(card(el("b",{textContent:t.name}),rm));
+  }
+}
+async function notices(box){
+  box.append(h("Notices"));
+  if(boss()){const t=el("textarea",{placeholder:"Write a notice",maxLength:1000});box.append(t,btn("Publish",async()=>{if(!t.value.trim())return;await addDoc(collection(db,"notices"),{text:t.value.trim(),at:Date.now()});draw()}))}
+  const list=(await all("notices")).sort((a,b)=>b.at-a.at);
+  if(!list.length)box.append(small("No notices yet."));
+  for(const x of list)box.append(card(el("div",{textContent:x.text}),small(fd(new Date(x.at).toLocaleDateString("en-CA"))),boss()?btn("Delete",async()=>{await deleteDoc(doc(db,"notices",x.id));draw()},"off"):""));
+}
+async function child(box){
+  const kids=await find("students","parentUid",uid);
+  if(!kids.length)box.append(small("No child is linked to this number. Please contact the school."));
+  for(const k of kids){
+    const [att,tests]=await Promise.all([all("students",k.id,"att"),all("students",k.id,"tests")]);
+    const n=x=>att.filter(a=>a.s===x).length;
+    box.append(h(`${k.name} · Class ${k.cls}`),card(el("b",{textContent:att.length?`Attendance ${Math.round(n("P")/att.length*100)}%`:"No attendance yet"}),small(`Present ${n("P")} · Absent ${n("A")} · Leave ${n("L")}`)),
+      ...att.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30).map(a=>small(`${fd(a.date)}: ${ST[a.s]}`)),
+      ...tests.map(t=>card(el("b",{textContent:t.n}),small(`${fd(t.date)} · ${t.g}/${t.m}`))));
+  }
+}
+function password(box){
+  const p=input("New password (8+ characters)","password");
+  box.append(h("Change my password"),p,btn("Change password",async()=>{if(p.value.length<8)throw Error("Use at least 8 characters.");await updatePassword(auth.currentUser,p.value);p.value="";say("Password changed.")}),btn("Logout",()=>signOut(auth),"off"));
+}
+const tabs={principal:{Attendance:attendance,"Teacher attendance":teacherAtt,Students:students,Teachers:teachers,Notices:notices,Account:password},
+  teacher:{Attendance:attendance,"Teacher attendance":teacherAtt,Notices:notices,Account:password},
+  parent:{"My child":child,Notices:notices,Account:password}};
+async function draw(){
+  const mine=++run,set=tabs[me.role];if(!set[tab])tab=Object.keys(set)[0];
+  const nav=el("select",{ariaLabel:"Section"},...Object.keys(set).map(k=>el("option",{textContent:k,selected:k===tab})));
+  nav.onchange=()=>{say("");tab=nav.value;draw()};
+  const box=el("div",{},small("Loading..."));$("#view").replaceChildren(small(`${me.name} (${me.role})`),nav,box);
+  const next=el("div");
+  try{await set[tab](next)}catch(e){fail(e)}
+  if(mine===run)box.replaceChildren(next);
+}
+onAuthStateChanged(auth,async u=>{
+  run++;say("");
+  if(!u){me=null;return login()}
+  try{
+    uid=u.uid;me=(await getDoc(doc(db,"users",uid))).data();
+    if(!me||!tabs[me.role]){$("#view").replaceChildren(h("No access"),small("This account has not been approved by the school."),small("Your ID: "+uid),btn("Logout",()=>signOut(auth)));return}
+    draw();
+  }catch(e){fail(e);$("#view").replaceChildren(btn("Logout",()=>signOut(auth)))}
+});
+</script></body></html>
